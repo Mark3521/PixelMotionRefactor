@@ -1,12 +1,10 @@
-# Pixel Motion v0.1.4
+# Pixel Motion v0.1.5
 
 Pixel Motion 是一个面向 **Pixel Launcher 17（Android 17 / API 37）** 的 LSPosed 模块，专注于桌面动效。项目已从原先的多功能套件重构为独立的 Gradle Android 工程；当前版本只加载桌面动画和桌面图标分层启动页逻辑。
 
-## v0.1.4 更新内容
+## v0.1.5 更新内容
 
-- 桌面其他元素返回桌面时的位移幅度提高 20%（基准位移 60dp → 72dp），覆盖桌面图标、小组件、搜索栏及 Dock。
-- 保持单次回弹阻尼逻辑不变；桌面上升动画和当前关闭应用图标自身的动画参数不变。
-- 继承 v0.1.3 的 Pixel Launcher 907 应用打开动画 Hook 修复。
+- 仅更新版本号；本版本不包含功能或动画行为变更。
 
 ## 当前功能
 
@@ -68,7 +66,7 @@ GitHub Actions 在以下场景执行构建：
 - 手动运行工作流
 - 发布 GitHub Release
 
-发布正式版本时，创建并**发布**一个符合 `vMAJOR.MINOR.PATCH` 格式的 GitHub Release，例如 `v0.1.4`。工作流会：
+发布正式版本时，创建并**发布**一个符合 `vMAJOR.MINOR.PATCH` 格式的 GitHub Release，例如 `v0.1.5`。工作流会：
 
 1. 从 tag 解析版本号；
 2. 设置 APK 的 `versionName`；
@@ -77,10 +75,10 @@ GitHub Actions 在以下场景执行构建：
 5. 验证 Release APK 签名；
 6. 将 `app-release.apk` 上传到对应的 GitHub Release，并生成 Release Notes。
 
-因此，`v0.1.4` 对应：
+因此，`v0.1.5` 对应：
 
-- `versionName = 0.1.4`
-- `versionCode = 1004`
+- `versionName = 0.1.5`
+- `versionCode = 1005`
 
 仅保存为 Draft 不会触发发布构建；需要正式发布 Release。普通分支构建使用开发版本号，不会覆盖正式版本。
 
