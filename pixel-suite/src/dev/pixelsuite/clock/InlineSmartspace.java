@@ -213,9 +213,10 @@ final class InlineSmartspace {
             Bundle extras = (Bundle) value;
             String description = extras.getString("description");
             String rawTemperature = extras.getString("temperature");
-            if (TextUtils.isEmpty(description) || TextUtils.isEmpty(rawTemperature)) return "";
+            if (TextUtils.isEmpty(description) || TextUtils.isEmpty(rawTemperature)
+                    || !extras.containsKey("use_celsius")) return "";
             int temperature = Integer.parseInt(rawTemperature);
-            boolean celsius = extras.getBoolean("use_celsius", true);
+            boolean celsius = extras.getBoolean("use_celsius");
             return description.trim() + " · " + temperature + "°" + (celsius ? "C" : "F");
         } catch (Throwable ignored) {
             return "";
