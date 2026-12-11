@@ -118,7 +118,7 @@ final class ClockPlacement {
         for (Method method : owner.getDeclaredMethods()) {
             if (!"applyConstraints".equals(method.getName())) continue;
             for (Class<?> parameter : method.getParameterTypes()) {
-                if (parameter.isAssignableFrom(constraints) || constraints.isAssignableFrom(parameter)) {
+                if ("androidx.constraintlayout.widget.ConstraintSet".equals(parameter.getName())) {
                     method.setAccessible(true);
                     XposedBridge.log("PixelClassicClock: constraint entry found " + owner.getName()
                             + "#" + method.getName() + " params=" + java.util.Arrays.toString(method.getParameterTypes()));
