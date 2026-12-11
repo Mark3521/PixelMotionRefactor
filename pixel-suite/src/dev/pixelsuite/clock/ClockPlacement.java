@@ -45,8 +45,8 @@ final class ClockPlacement {
         // ConstraintSets, previews, external displays or third-party clock faces.
         Class<?> clock=Class.forName(SECTIONS+"ClockSection",false,loader);
         Class<?> smart=Class.forName(SECTIONS+"SmartspaceSection",false,loader);
-        Method a=clock.getDeclaredMethod("applyConstraints",constraints);
-        Method b=smart.getDeclaredMethod("applyConstraints",constraints);
+        Method a=findConstraintMethod(clock,constraints);
+        Method b=findConstraintMethod(smart,constraints);
         Field clockModel=clock.getDeclaredField("keyguardClockViewModel"); clockModel.setAccessible(true);
         Field smartModel=smart.getDeclaredField("keyguardClockViewModel"); smartModel.setAccessible(true);
         hook(a,clockModel); hook(b,smartModel);
@@ -114,14 +114,39 @@ final class ClockPlacement {
         installed=true;
     }
 
+    private static Method findConstraintMethod(Class<?> owner,Class<?> constraints) throws NoSuchMethodException {
+        for (Method method : owner.getDeclaredMethods()) {
+            if (!"applyConstraints".equals(method.getName())) continue;
+            for (Class<?> parameter : method.getParameterTypes()) {
+                if (parameter.isAssignableFrom(constraints) || constraints.isAssignableFrom(parameter)) {
+                    method.setAccessible(true);
+                    XposedBridge.log("PixelClassicClock: constraint entry found " + owner.getName()
+                            + "#" + method.getName() + " params=" + java.util.Arrays.toString(method.getParameterTypes()));
+                    return method;
+                }
+            }
+        }
+        throw new NoSuchMethodException(owner.getName() + ".applyConstraints(ConstraintSet*)");
+    }
+
     private static void hook(Method method,Field model) {
+        final int constraintIndex = constraintIndex(method);
         XposedBridge.hookMethod(method,new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                if (p.hasThrowable()) return;
-                try { ClassicClock.place(model.get(p.thisObject),p.args[0]); }
+                if (p.hasThrowable() || p.args == null || constraintIndex >= p.args.length) return;
+                try { ClassicClock.place(model.get(p.thisObject),p.args[constraintIndex]); }
                 catch (Exception error) { ClassicClock.warn(error); }
             }
         });
+    }
+
+    private static int constraintIndex(Method method) {
+        Class<?>[] types = method.getParameterTypes();
+        for (int i=0;i<types.length;i++) {
+            String name = types[i].getName();
+            if ("androidx.constraintlayout.widget.ConstraintSet".equals(name)) return i;
+        }
+        return 0;
     }
 
     ClockPlacement(ClassLoader loader,Context context,View small,View large) throws Exception {
