@@ -148,6 +148,7 @@ public final class ClassicClock {
             if (originalView.getParent()!=null) throw new IllegalStateException("Clock already attached");
             old=new LegacyClockFace(context,small);
             old.view.setId(originalView.getId());
+            InlineSmartspace.attach(old);
             layout=Proxy.newProxyInstance(loader,new Class<?>[]{layoutApi},(p,m,a)-> {
                 if (m.getDeclaringClass()==Object.class) return object(p,m,a);
                 if ("getViews".equals(m.getName())) return Collections.singletonList(old.view);
