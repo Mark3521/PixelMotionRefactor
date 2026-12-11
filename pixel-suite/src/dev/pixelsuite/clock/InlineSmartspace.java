@@ -62,6 +62,8 @@ final class InlineSmartspace {
 
     static synchronized void install(ClassLoader loader) {
         if (installed) return;
+        boolean targetsHooked = false;
+        boolean weatherDataHooked = false;
         try {
             Class<?> session = Class.forName("android.app.smartspace.SmartspaceSession", false, loader);
             int registrations = 0;
@@ -81,13 +83,50 @@ final class InlineSmartspace {
                 });
                 registrations++;
             }
-            if (registrations == 0) throw new NoSuchMethodException(
-                    "SmartspaceSession.addOnTargetsAvailableListener");
-            installed = true;
-            log("Android 17 SmartspaceSession listener bridge installed (" + registrations + " registration method(s))");
+            targetsHooked = registrations > 0;
+            log("SmartspaceSession target-list bridge " + (targetsHooked
+                    ? "installed (" + registrations + " registration method(s))"
+                    : "unavailable: registration method not found"));
         } catch (Throwable error) {
-            log("Android 17 Smartspace bridge unavailable: " + Log.getStackTraceString(error));
+            log("SmartspaceSession target-list bridge unavailable: " + error);
         }
+        try {
+            Class<?> monitor = Class.forName("com.android.keyguard.KeyguardUpdateMonitor", false, loader);
+            int count = 0;
+            for (Method method : monitor.getDeclaredMethods()) {
+                if (!"sendWeatherData".equals(method.getName()) || method.getParameterTypes().length != 1) continue;
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        try {
+                            Object data = p.args == null || p.args.length == 0 ? null : p.args[0];
+                            if (data == null) {
+                                publish("");
+                                return;
+                            }
+                            String description = String.valueOf(data.getClass()
+                                    .getMethod("getDescription").invoke(data));
+                            int temperature = ((Number) data.getClass()
+                                    .getMethod("getTemperature").invoke(data)).intValue();
+                            boolean celsius = (Boolean) data.getClass()
+                                    .getMethod("getUseCelsius").invoke(data);
+                            publish(description + " · " + temperature + "°" + (celsius ? "C" : "F"));
+                        } catch (Throwable error) {
+                            log("WeatherData callback extraction failed: " + error);
+                        }
+                    }
+                });
+                count++;
+            }
+            weatherDataHooked = count > 0;
+            log("Keyguard WeatherData bridge " + (weatherDataHooked
+                    ? "installed (" + count + " method(s))"
+                    : "unavailable: sendWeatherData not found"));
+        } catch (Throwable error) {
+            log("Keyguard WeatherData bridge unavailable: " + error);
+        }
+        installed = targetsHooked || weatherDataHooked;
+        if (!installed) log("no Android 17 weather data entrypoint could be hooked");
     }
 
     private static void hookLockscreenListener(Object listener, ClassLoader loader) {
