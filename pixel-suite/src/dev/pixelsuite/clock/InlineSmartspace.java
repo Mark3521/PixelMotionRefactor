@@ -1,6 +1,7 @@
 package dev.pixelsuite.clock;
 
 import android.app.smartspace.SmartspaceTarget;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -169,6 +170,9 @@ final class InlineSmartspace {
                 }
             }
             String compact = forecast(parts, nextDay);
+            if (compact.isEmpty() && kind == weatherFeature) {
+                compact = fromWeatherExtras(target, targetClass);
+            }
             if (compact.isEmpty()) continue;
 
             long timestamp = ((Number) created.invoke(target)).longValue();
@@ -186,6 +190,24 @@ final class InlineSmartspace {
             }
         }
         return !todayText.isEmpty() ? todayText : tomorrowText;
+    }
+
+    private static String fromWeatherExtras(Object target, Class<?> targetClass) {
+        try {
+            Object action = targetClass.getMethod("getBaseAction").invoke(target);
+            if (action == null) return "";
+            Object value = action.getClass().getMethod("getExtras").invoke(action);
+            if (!(value instanceof Bundle)) return "";
+            Bundle extras = (Bundle) value;
+            String description = extras.getString("description");
+            String rawTemperature = extras.getString("temperature");
+            if (TextUtils.isEmpty(description) || TextUtils.isEmpty(rawTemperature)) return "";
+            int temperature = Integer.parseInt(rawTemperature);
+            boolean celsius = extras.getBoolean("use_celsius", true);
+            return description.trim() + " · " + temperature + "°" + (celsius ? "C" : "F");
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static String forecast(List<String> parts, boolean tomorrow) {
