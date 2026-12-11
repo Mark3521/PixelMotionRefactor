@@ -36,6 +36,8 @@ final class ClockPlacement {
     private boolean lastLarge, lastCentered=true, refreshPosted;
     private int lastContent=-1;
 
+    static boolean isInstalled() { return installed; }
+
     static synchronized void install(ClassLoader loader) throws Exception {
         if (installed) return;
         Class<?> constraints=Class.forName("androidx.constraintlayout.widget.ConstraintSet",false,loader);
