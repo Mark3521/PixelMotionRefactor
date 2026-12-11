@@ -157,7 +157,7 @@ public final class ClassicClock {
                         viewsReported = true;
                         XposedBridge.log("PixelClassicClock: custom clock views requested tag="
                                 + old.view.getTag() + " id=" + old.view.getId()
-                                + " textSizePx=" + ((LegacyClockFace.Host)old.view).findViewById(ClockServices.Ids.default_clock_view).getTextSize());
+                                + " textSizePx=" + ((android.widget.TextView)((LegacyClockFace.Host)old.view).findViewById(ClockServices.Ids.default_clock_view)).getTextSize());
                     }
                     return Collections.singletonList(old.view);
                 }
