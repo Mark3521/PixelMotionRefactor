@@ -34,12 +34,14 @@ import java.util.WeakHashMap;
 import java.util.IdentityHashMap;
 
 public final class Motion implements IXposedHookLoadPackage {
+    static final boolean TRACE = false;
     private static final String PKG = "com.google.android.apps.nexuslauncher";
     private static final String LAUNCHER = "com.android.launcher3.Launcher";
     private static final String UTIL = "com.android.quickstep.util.";
     private static final WeakHashMap<Object, Boolean> FIXED_TARGETS = new WeakHashMap<>();
     private static final WeakHashMap<Object, Boolean> SYNCED_SPRINGS = new WeakHashMap<>();
     private static final WeakHashMap<Object, AnimatorSet> STAGGERED_ANIMATIONS = new WeakHashMap<>();
+    private static final WeakHashMap<Object, WorkspaceMotion> WORKSPACE_MOTIONS = new WeakHashMap<>();
     private static final WeakHashMap<Object, IdentityHashMap<View, Float>> STAGGERED_BASES = new WeakHashMap<>();
     private static final WeakHashMap<View, Float> SMARTSPACE_BASES = new WeakHashMap<>();
     private static final WeakHashMap<Object, Landing> LANDINGS = new WeakHashMap<>();
@@ -56,17 +58,15 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final int OPEN_TOTAL_MS = Math.round(STOCK_OPEN_MS * OPEN_DURATION_SCALE);
     /** Fixed, gesture-independent strength shared by the back sink and the launch rise. */
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
-    /** Slow only the return-home sink spring; leave the launch rise unchanged. */
-    private static final float WORKSPACE_SINK_SPEED_SCALE = .8f;
-    /** Keeps one visible sink overshoot while suppressing subsequent oscillations. */
-    private static final float WORKSPACE_SINK_DAMPING = .6f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
-            dockLaunch, loggedRecentsDock, loggedOpenStartFallback, loggedOpenFrame, loggedOpenRunner;
+            dockLaunch, loggedRecentsDock;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
         if (!PKG.equals(pkg.packageName) || !PKG.equals(pkg.processName) || Build.VERSION.SDK_INT != 37) return;
         if (!FeatureConfig.enabled(FeatureConfig.MOTION_ICON, true)
+                && !FeatureConfig.enabled(FeatureConfig.MOTION_CONTENT_SCALE, true)
+                && !FeatureConfig.enabled(FeatureConfig.MOTION_WALLPAPER, true)
                 && !FeatureConfig.enabled(FeatureConfig.MOTION_WORKSPACE, true)
                 && !FeatureConfig.enabled(FeatureConfig.MOTION_PAGE, true)) return;
         Class<?> app = load("com.android.launcher3.LauncherApplication", pkg.classLoader);
@@ -86,6 +86,16 @@ public final class Motion implements IXposedHookLoadPackage {
     }
 
     private static void install(ClassLoader loader) throws Throwable {
+        try { WallpaperZoom.install(loader); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            log("A11 wallpaper zoom unavailable: " + error);
+        }
+        // Independent of the general icon-motion switch; this hook only changes
+        // the opening properties, never the shared live-tile/return surfaces.
+        try { OpeningContent.install(loader); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            log("A10 opening content unavailable: " + error);
+        }
         boolean iconMotion = FeatureConfig.enabled(FeatureConfig.MOTION_ICON, true);
         boolean workspaceMotion = FeatureConfig.enabled(FeatureConfig.MOTION_WORKSPACE, true);
         boolean pageMotion = FeatureConfig.enabled(FeatureConfig.MOTION_PAGE, true);
@@ -96,6 +106,11 @@ public final class Motion implements IXposedHookLoadPackage {
         Class<?> launcher = load(LAUNCHER, loader);
         final Field workspace = field(launcher, "mWorkspace");
         final Field hotseat = field(launcher, "mHotseat");
+        if (workspaceMotion) WorkspaceMotion.install();
+        if (workspaceMotion) try { WorkspaceReturn.install(loader); }
+        catch (ReflectiveOperationException error) { log("Workspace touch hooks unavailable: " + error); }
+        try { RevealScaleCleanup.install(loader); }
+        catch (ReflectiveOperationException error) { log("Reveal scale cleanup unavailable: " + error); }
         Class<?> spring = load(UTIL + "RectFSpringAnim", loader);
         Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
         final Field listeners = field(spring, "mAnimatorListeners");
@@ -114,21 +129,14 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field pendingAnimation = field(scaling, "animation");
         final Field revealCurve = field(scaling, "SCALE_INTERPOLATOR");
         final Field pendingSet = field(load("com.android.launcher3.anim.AnimatedPropertySetter", loader), "mAnim");
-        // Pixel Launcher 17 / API 37 QPR2 (Launcher 907) adds two boolean
-        // constructor parameters compared with the earlier QPR1 signature.
         java.lang.reflect.Constructor<?> scalingConstructor = scaling.getDeclaredConstructor(
-                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader),
-                spring, RectF.class, boolean.class, boolean.class, boolean.class, boolean.class);
+                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring, RectF.class, boolean.class, boolean.class);
         Class<?> retarget = load(UTIL + "ScalingWorkspaceRevealAnim$2", loader);
         final Field retargetSpring = field(retarget, "$siblingAnimation");
         Method retargetUpdate = method(retarget, "onAnimationUpdate", android.animation.ValueAnimator.class);
         Class<?> factory = load("com.android.quickstep.LauncherSwipeHandlerV2$LauncherHomeAnimationFactory", loader);
-        Class<?> floatingFactory = load("com.android.quickstep.LauncherSwipeHandlerV2$FloatingViewHomeAnimationFactory", loader);
         final Field outerHandler = field(factory, "this$0");
-        final Field sibling = field(floatingFactory, "mSiblingAnimation");
-        final Field container = field(load("com.android.quickstep.AbsSwipeUpHandler", loader), "mContainer");
         final Class<?> handler = load("com.android.quickstep.LauncherSwipeHandlerV2", loader);
-        Method homeAtomic = method(factory, "playAtomicAnimation", float.class);
         Class<?> floatingIcon = load("com.android.launcher3.views.FloatingIconView", loader);
         final Field opening = field(floatingIcon, "mIsOpening");
         final Field original = field(floatingIcon, "mOriginalIcon");
@@ -176,7 +184,7 @@ public final class Motion implements IXposedHookLoadPackage {
                         || (drag == null && !legacyGeometry)) return;
                 // The icon factory certifies this is a real home icon target,
                 // even when the window is already small at the end of a long drag.
-                if (!legacyGeometry) log("v7.8 compact-window landing: "
+                if (TRACE && !legacyGeometry) log("v7.8 compact-window landing: "
                         + from.width() + "x" + from.height() + " -> " + to.width() + "x" + to.height());
                 int stock = tracking.getInt(p.thisObject);
                 if (stock == 1 || stock == 2) {
@@ -194,7 +202,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 addAnimatorListener.invoke(owner, new AnimatorListenerAdapter() {
                     @Override public void onAnimationEnd(Animator animation) {
                         if (LANDINGS.remove(owner) == landing && landing.axis != null) {
-                            log("v7.8 landing: speed=" + landing.speed + "dp/ms, drag=" + landing.drag
+                            if (TRACE) log("v7.8 landing: speed=" + landing.speed + "dp/ms, drag=" + landing.drag
                                     + ", travel=" + landing.travel + "dp, damping=" + landing.damping
                                     + ", peak=" + landing.peak + "/" + landing.target + "dp; settle="
                                     + landing.settling);
@@ -284,24 +292,9 @@ public final class Motion implements IXposedHookLoadPackage {
                     clearSpring(p.thisObject);
             }
         });
-        XposedBridge.hookMethod(homeAtomic, new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
-                if (!FeatureConfig.enabled(FeatureConfig.MOTION_WORKSPACE, true)) return;
-                if (!onUiThread() || p.hasThrowable()) return;
-                if (!floatingFactory.isInstance(p.thisObject)) return;
-                Object springObject = sibling.get(p.thisObject);
-                Object swipe = outerHandler.get(p.thisObject);
-                Object owner = swipe != null && handler.isInstance(swipe) ? container.get(swipe) : null;
-                if (springObject != null && owner != null && launcher.isInstance(owner)) {
-                    float velocity = p.args.length > 0 && p.args[0] instanceof Number
-                            ? ((Number) p.args[0]).floatValue() : 0f;
-                    try {
-                        shiftWorkspace(owner, velocity, loader, workspace, hotseat, false);
-                    } catch (Throwable error) {
-                        log("v6 workspace spring skipped: " + error);
-                    }
-                }
-            }
+        if (workspaceMotion) WorkspaceReturn.installHomeAnimation(loader, (owner, velocity, dockTarget) -> {
+            if (FeatureConfig.enabled(FeatureConfig.MOTION_WORKSPACE, true))
+                shiftWorkspace(owner, velocity, loader, workspace, hotseat, false, dockTarget);
         });
         XposedBridge.hookMethod(scalingConstructor, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
@@ -359,26 +352,33 @@ public final class Motion implements IXposedHookLoadPackage {
                     });
         } catch (Throwable error) { log("Dock launch tracking unavailable: " + error); }
         if (iconMotion) {
+            try { HomeInterruption.install(loader); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                log("Home interruption hooks unavailable: " + error);
+            }
             try { IconLayers.install(loader, floatingIcon, spring); }
             catch (Throwable error) { log("Icon layer hooks unavailable: " + error); }
+            try { ClosingBlur.install(loader); }
+            catch (Throwable error) { log("Closing blur hook unavailable: " + error); }
             try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
             catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
-            try { OpeningContent.install(loader); }
-            catch (ReflectiveOperationException | RuntimeException | LinkageError error) { log("A10 opening content unavailable: " + error); }
-            try { ClosingBlur.install(loader); }
-            catch (Throwable error) { log("closing blur hook unavailable: " + error); }
         }
         if (workspaceMotion) try { installBackHomeSink(loader, launcher, workspace, hotseat, deviceProfile); }
         catch (Throwable error) { log("A11 back-home sink unavailable: " + error); }
+        try {
+            WorkspacePageInterruption.install(loader,
+                    owner -> interruptWorkspaceForPage(owner, (ViewGroup) hotseat.get(owner)));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            log("Workspace paging interruption unavailable: " + error);
+        }
         if (workspaceMotion) try {
-            XposedBridge.hookMethod(method(launcher, "onResume"), new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (!onUiThread()) return;
-                    try { settleShift(p.thisObject, loader, workspace, hotseat); }
-                    catch (Throwable error) { log("A11 settle shift skipped: " + error); }
+            XposedBridge.hookMethod(method(launcher, "onDestroy"), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    WorkspaceMotion motion = WORKSPACE_MOTIONS.remove(p.thisObject);
+                    if (motion != null) motion.clear();
                 }
             });
-        } catch (Throwable error) { log("A11 settle hook unavailable: " + error); }
+        } catch (ReflectiveOperationException error) { log("Workspace teardown unavailable: " + error); }
         if (pageMotion) try { PageRecoil.install(loader); }
         catch (Throwable error) { log("Workspace page recoil unavailable: " + error); }
     }
@@ -400,7 +400,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 if (!onUiThread() || p.hasThrowable()) return;
                 Object owner = backLauncher.get(p.thisObject);
                 if (!launcher.isInstance(owner)) return;
-                log("v8 back sink trigger");
+                if (TRACE) log("v8 back sink trigger");
                 try {
                     shiftWorkspace(owner, WORKSPACE_SHIFT_VELOCITY, loader, workspace, hotseat, false);
                 } catch (Throwable error) {
@@ -474,19 +474,13 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field windowRadius = field(runner, "mWindowRadius");
         final Field iconAlpha = field(runner, "mIconAlpha");
         final Field cropToInset = field(runner, "val$cropToInset");
-        // Launcher 907 stores the real launcher icon bounds separately from the floating-view bounds.
-        final Field launchCrop = field(runner, "val$crop");
-        final Field launcherIconBounds = field(runner, "val$launcherIconBounds");
-        final Field launchIconView = field(runner, "val$v");
-        final Field bottomInsetPos = field(runner, "val$bottomInsetPos");
-        final Field floatingView = field(runner, "val$floatingView");
         final Field interpolator = field(prop, "interpolator");
         final Method update = method(runner, "onUpdate", float.class, boolean.class);
         final Class<?> transition = load("com.android.launcher3.QuickstepTransitionManager", loader);
         final Field transitionOwner = field(runner, "this$0");
         final Field transitionLauncher = field(transition, "mLauncher");
         final Field profile = field(transition, "mDeviceProfile");
-        final Field grid = field(deviceProfile, "workspaceProfile");
+        final Field grid = field(deviceProfile, "mWorkspaceProfile");
         final Field cellHeight = field(grid.getType(), "cellHeightPx");
         final OpeningIconSource iconSource = OpeningIconSource.load(loader);
         final Class<?> openingRunner = runner;
@@ -507,41 +501,13 @@ public final class Motion implements IXposedHookLoadPackage {
                     long scaled = timing == null ? Math.max(1L, Math.round(duration * OPEN_DURATION_SCALE))
                             : OpeningTiming.TOTAL_MS;
                     animator.setDuration(scaled);
-                    log("app open " + (timing == null ? "default" : "A10 " + timing)
+                    if (TRACE) log("app open " + (timing == null ? "default" : "A10 " + timing)
                             + ": " + duration + " -> " + scaled + " ms");
                 }
             });
             openDurationStretched = true;
         } catch (Throwable error) {
             log("v8 app open duration hook unavailable: " + error);
-        }
-        // Verify the final duration at the last safe point: Launcher can adjust it after listener registration.
-        try {
-            final Field updateListeners = field(ValueAnimator.class, "mUpdateListeners");
-            XposedBridge.hookMethod(method(ValueAnimator.class, "start"), new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
-                    if (!onUiThread() || !(p.thisObject instanceof ValueAnimator)) return;
-                    List<?> attached = (List<?>) updateListeners.get(p.thisObject);
-                    if (attached == null) return;
-                    for (Object listener : attached) {
-                        if (!openingRunner.isInstance(listener)) continue;
-                        OpeningTiming timing = OPENING_CURVES.get(listener);
-                        long expected = timing == null ? OPEN_TOTAL_MS : OpeningTiming.TOTAL_MS;
-                        ValueAnimator animator = (ValueAnimator) p.thisObject;
-                        long previous = animator.getDuration();
-                        if (previous != expected) animator.setDuration(expected);
-                        OPEN_ANIMATORS.put(animator, timing != null);
-                        if (!loggedOpenStartFallback) {
-                            loggedOpenStartFallback = true;
-                            log("app open start verified: duration " + previous + " -> "
-                                    + expected + " ms; timing=" + (timing == null ? "default" : timing));
-                        }
-                        return;
-                    }
-                }
-            });
-        } catch (Throwable error) {
-            log("v8 app open start verification unavailable: " + error);
         }
         try {
             Class<?> result = load("com.android.launcher3.LauncherAnimationRunner$AnimationResult", loader);
@@ -550,7 +516,7 @@ public final class Motion implements IXposedHookLoadPackage {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (p.hasThrowable() || !onUiThread() || (Boolean) p.args[3]) return;
                     long skipped = OpeningStart.advance((AnimatorSet) p.args[0], OPEN_ANIMATORS);
-                    if (skipped >= 0) log("A10 icon start: wrapper delay " + skipped + " ms, icon time 16 ms");
+                    if (TRACE && skipped >= 0) log("A10 icon start: wrapper delay " + skipped + " ms, icon time 16 ms");
                 }
             });
         } catch (ReflectiveOperationException error) {
@@ -559,10 +525,6 @@ public final class Motion implements IXposedHookLoadPackage {
         final XC_MethodHook curveHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                 if (!onUiThread()) return;
-                if (!loggedOpenFrame) {
-                    loggedOpenFrame = true;
-                    log("app open runner frame hook active");
-                }
                 Object target = p.thisObject;
                 OpeningTiming timing = OPENING_CURVES.get(target);
                 if (timing != null) {
@@ -588,18 +550,15 @@ public final class Motion implements IXposedHookLoadPackage {
                     if (p.hasThrowable() || OPENING_CURVES.containsKey(p.thisObject)) return;
                     Object manager = transitionOwner.get(p.thisObject);
                     OpeningTiming timing = null;
-                    // Launcher 907's opening morph uses val$crop and val$launcherIconBounds;
-                    // val$floatingIconBounds is not the source rectangle for this animation.
-                    Rect target = (Rect) launchCrop.get(p.thisObject);
-                    RectF source = (RectF) launcherIconBounds.get(p.thisObject);
-                    View iconView = (View) launchIconView.get(p.thisObject);
+                    // Runner 907 receives the original icon view and bounds for this launch.
+                    Rect target = (Rect) p.args[9];
+                    RectF source = (RectF) p.args[10];
                     if (openDurationStretched && onUiThread() && iconSource != null
-                            && target != null && source != null && iconView != null
-                            && iconSource.matches(iconView, target, source)) {
-                        int[] offset = (int[]) bottomInsetPos.get(p.thisObject);
+                            && iconSource.matches((View) p.args[11], target, source)) {
+                        int[] offset = (int[]) p.args[12];
                         Object currentProfile = profile.get(manager);
                         Object workspaceGrid = currentProfile == null ? null : grid.get(currentProfile);
-                        if (workspaceGrid != null && offset != null && offset.length > 1) {
+                        if (workspaceGrid != null) {
                             timing = OpeningTiming.select(source.top, source.centerY(),
                                     target.centerY() - offset[1], cellHeight.getInt(workspaceGrid));
                         }
@@ -607,21 +566,13 @@ public final class Motion implements IXposedHookLoadPackage {
                     applyOpeningCurve(p.thisObject, dx, dy, iconScale, cropCenterX,
                             cropCenterY, cropWidth, cropHeight, windowRadius, iconAlpha, interpolator, timing);
                     OPENING_CURVES.put(p.thisObject, timing);
-                    IconLayers.setOpeningFade((View) floatingView.get(p.thisObject),
-                            timing != null && !cropToInset.getBoolean(p.thisObject));
-                    if (!loggedOpenRunner) {
-                        loggedOpenRunner = true;
-                        log("app opening runner created: icon="
-                                + (iconView == null ? "null" : iconView.getClass().getName())
-                                + ", crop=" + target + ", launcherIconBounds=" + source
-                                + ", profileTiming=" + timing + ", durationHook=" + openDurationStretched);
-                    }
+                    IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
                     // Sign-flipped version of the back-to-home sink: the grid
                     // starts below its resting place and rises as the app opens.
                     Object owner = manager == null ? null : transitionLauncher.get(manager);
                     if (FeatureConfig.enabled(FeatureConfig.MOTION_WORKSPACE, true)
                             && onUiThread() && launcher.isInstance(owner)) {
-                        log("v8 launch rise trigger");
+                        if (TRACE) log("v8 launch rise trigger");
                         try {
                             shiftWorkspace(owner, WORKSPACE_SHIFT_VELOCITY, loader, workspace, hotseat, true);
                         } catch (Throwable error) {
@@ -760,6 +711,11 @@ public final class Motion implements IXposedHookLoadPackage {
      */
     private static void shiftWorkspace(final Object owner, float velocity, ClassLoader loader,
             Field workspaceField, Field hotseatField, boolean rising) throws Throwable {
+        shiftWorkspace(owner, velocity, loader, workspaceField, hotseatField, rising, dockLaunch);
+    }
+
+    private static void shiftWorkspace(final Object owner, float velocity, ClassLoader loader,
+            Field workspaceField, Field hotseatField, boolean rising, boolean dockTarget) throws Throwable {
         ViewGroup workspace = (ViewGroup) workspaceField.get(owner);
         ViewGroup hotseat = (ViewGroup) hotseatField.get(owner);
         if (workspace == null || hotseat == null || workspace.getWindowToken() == null) return;
@@ -796,25 +752,17 @@ public final class Motion implements IXposedHookLoadPackage {
             // Some launcher builds keep the search bar inside the workspace.
         }
         float density = workspace.getResources().getDisplayMetrics().density;
-        float factor = .2f + .9f * Math.abs(velocity) / 22f;
-        float offset = 60f * density * factor;
-        Class<?> builderClass = load("com.android.launcher3.anim.SpringAnimationBuilder", loader);
-        Constructor<?> builderConstructor = builderClass.getDeclaredConstructor(Context.class);
-        Method setStiffness = method(builderClass, "setStiffness", float.class);
-        Method setDamping = method(builderClass, "setDampingRatio", float.class);
-        Method setMinimum = method(builderClass, "setMinimumVisibleChange", float.class);
-        Class<?> floatPropertyClass = load("android.util.FloatProperty", loader);
-        Method build = method(builderClass, "build", Object.class, floatPropertyClass);
-        Field startValue = field(builderClass, "mStartValue");
-        Field endValue = field(builderClass, "mEndValue");
-        Field springVelocity = field(builderClass, "mVelocity");
-        Field translateY = field(load("com.android.launcher3.LauncherAnimUtils", loader), "VIEW_TRANSLATE_Y");
-        Object property = translateY.get(null);
-        Context context = (Context) owner;
-
-        AnimatorSet previous = STAGGERED_ANIMATIONS.get(owner);
-        if (previous != null && previous.isRunning()) previous.cancel();
-        final AnimatorSet animators = new AnimatorSet();
+        // Configure only the return's base travel; retain the gesture contribution.
+        float offset = WorkspaceSink.baseDistance(velocity, density,
+                rising ? 12 : FeatureConfig.workspaceMinDp());
+        // Preserve this fork's +20% return-home travel while adopting the
+        // upstream velocity-aware distance curve.
+        if (!rising) offset *= 1.2f;
+        WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
+        if (motion == null) {
+            motion = new WorkspaceMotion(loader);
+            WORKSPACE_MOTIONS.put(owner, motion);
+        }
         final ClipGuard clipGuard = new ClipGuard();
         clipGuard.add(workspace);
         if (page instanceof ViewGroup) clipGuard.add((ViewGroup) page);
@@ -823,40 +771,14 @@ public final class Motion implements IXposedHookLoadPackage {
         // clip its overshoot while it travels with the sink/rise.
         addParentClipChain(clipGuard, workspace, 5);
         addParentClipChain(clipGuard, hotseat, 5);
-        clipGuard.disable();
-        // A launch from the dock makes the next sink put the whole dock a
-        // little further than the page, so the dock leads the motion.
-        final float dockDistance = dockLaunch ? offset * 1.45f : offset;
+        final float dockDistance = rising ? (dockTarget ? offset * 1.45f : offset)
+                : WorkspaceSink.dockDistance(offset, density, dockTarget);
+        List<Float> distances = new ArrayList<>();
         for (int i = 0; i < targets.size(); i++) {
-            final View view = targets.get(i);
-            final float distance = i == hotseatIndex ? dockDistance : offset;
-            final float end = rising ? -distance : 0f;
-            float start;
-            if (rising) {
-                start = Math.min(view.getTranslationY(), 0f);
-            } else {
-                // A return normally starts from the raised launch position; if
-                // the launcher restarted, pre-position under the closing app.
-                start = view.getTranslationY() < -1f ? view.getTranslationY() : -distance;
-            }
-            if (Math.abs(start - end) < 1f) continue;
-            view.setTranslationY(start);
-            Object builder = builderConstructor.newInstance(context);
-            startValue.setFloat(builder, start);
-            endValue.setFloat(builder, end);
-            springVelocity.setFloat(builder, 0f);
-            setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
-            setMinimum.invoke(builder, 1f);
-            Animator animator = (Animator) build.invoke(builder, view, property);
-            animator.setStartDelay(delays.get(i));
-            animator.addListener(new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator animation) { view.setTranslationY(end); }
-            });
-            animators.play(animator);
+            distances.add(i == hotseatIndex ? dockDistance : offset);
         }
-        // Row gradient: the dock uses the base distance and each page row adds
-        // a little more, so the top row travels farthest (A11's 1.00-1.24 ramp).
+        // Rows add up to 35% to the page's base travel. A return to Hotseat
+        // explicitly leads even that strongest row; other returns stay native.
         if (pageItems != null) {
             Field cellY = field(load("com.android.launcher3.celllayout.CellLayoutLayoutParams", loader), "mCellY");
             Field cellSpan = field(load("com.android.launcher3.celllayout.CellLayoutLayoutParams", loader), "cellVSpan");
@@ -872,74 +794,38 @@ public final class Motion implements IXposedHookLoadPackage {
                 float height = Math.max(0f, Math.min(1f, (rows + 1 - row) / (float) Math.max(1, rows)));
                 final float extra = offset * .35f * height;
                 if (extra < 1f) continue;
-                final float end = rising ? -extra : 0f;
-                float start;
-                if (rising) {
-                    start = Math.min(child.getTranslationY(), 0f);
-                } else {
-                    start = child.getTranslationY() < -1f ? child.getTranslationY() : -extra;
-                }
-                if (Math.abs(start - end) < 1f) continue;
-                child.setTranslationY(start);
-                Object builder = builderConstructor.newInstance(context);
-                startValue.setFloat(builder, start);
-                endValue.setFloat(builder, end);
-                springVelocity.setFloat(builder, 0f);
-                setStiffness.invoke(builder, rising ? 150f : 150f * WORKSPACE_SINK_SPEED_SCALE * WORKSPACE_SINK_SPEED_SCALE);
-                setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
-                setMinimum.invoke(builder, 1f);
-                Animator animator = (Animator) build.invoke(builder, child, property);
-                animator.addListener(new AnimatorListenerAdapter() {
-                    @Override public void onAnimationEnd(Animator animation) { child.setTranslationY(end); }
-                });
-                animators.play(animator);
+                targets.add(child);
+                distances.add(extra);
+                delays.add(0L);
             }
         }
-        if (animators.getChildAnimations().isEmpty()) {
-            clipGuard.restore();
-            return;
-        }
-        animators.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                clipGuard.restore();
-                if (STAGGERED_ANIMATIONS.get(owner) == animators) STAGGERED_ANIMATIONS.remove(owner);
-            }
-        });
-        STAGGERED_ANIMATIONS.put(owner, animators);
-        animators.start();
+        if (rising) motion.animate((Context) owner, targets, distances, delays, true,
+                clipGuard::disable, clipGuard::restore);
+        else motion.returnToHome((Context) owner, targets, distances, delays,
+                clipGuard::disable, clipGuard::restore);
         if (!loggedShift) {
             loggedShift = true;
         }
-        log("v8.1 shift " + (rising ? "rise" : "sink")
+        if (TRACE) log("v8.1 shift " + (rising ? "rise" : "sink")
                 + " blocks=" + targets.size() + " offset=" + Math.round(offset)
-                + " dock=" + Math.round(dockDistance) + (dockLaunch ? " (dock launch)" : ""));
+                + " dock=" + Math.round(dockDistance) + (dockTarget ? " (dock target)" : ""));
     }
 
-    /** Restores a raised desktop when a return path did not run the sink. */
-    private static void settleShift(Object owner, ClassLoader loader,
-            Field workspaceField, Field hotseatField) throws Throwable {
-        AnimatorSet running = STAGGERED_ANIMATIONS.get(owner);
-        if (running != null && running.isRunning()) return;
-        ViewGroup workspace = (ViewGroup) workspaceField.get(owner);
-        if (workspace == null || workspace.getWindowToken() == null) return;
-        Class<?> cellClass = load("com.android.launcher3.CellLayout", loader);
-        Field itemsField = field(cellClass, "mShortcutsAndWidgets");
-        Method getCurrentPage = workspace.getClass().getMethod("getCurrentPage");
-        int current = ((Number) getCurrentPage.invoke(workspace)).intValue();
-        View page = current >= 0 && current < workspace.getChildCount()
-                ? workspace.getChildAt(current) : null;
-        boolean raised = false;
-        if (page != null) {
-            Object items = itemsField.get(page);
-            View view = items instanceof View ? (View) items : page;
-            raised |= Math.abs(view.getTranslationY()) > 1f;
+    static void continueWorkspace(Object owner) {
+        WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
+        if (motion == null) return;
+        try { motion.settle((Context) owner); }
+        catch (ReflectiveOperationException error) {
+            motion.clear();
+            log("Workspace interruption settle unavailable: " + error);
         }
-        ViewGroup hotseat = (ViewGroup) hotseatField.get(owner);
-        if (hotseat != null) {
-            raised |= Math.abs(hotseat.getTranslationY()) > 1f;
-        }
-        if (raised) {
-            shiftWorkspace(owner, WORKSPACE_SHIFT_VELOCITY, loader, workspaceField, hotseatField, false);
+    }
+
+    static void interruptWorkspaceForPage(Object owner, View dock) throws ReflectiveOperationException {
+        try { HomeInterruption.finishForPage(owner, dock); }
+        finally {
+            WorkspaceMotion motion = WORKSPACE_MOTIONS.get(owner);
+            if (motion != null) motion.interruptExcept(dock);
         }
     }
 
@@ -1008,8 +894,7 @@ public final class Motion implements IXposedHookLoadPackage {
         // The sink starts above the resting place and settles down; the launch
         // rise is the sign-flipped twin: start below and spring up into place.
         float direction = rising ? 1f : -1f;
-        float amplitude = rising ? 60f : 72f; // Increase return-home workspace displacement by 20% only.
-        float startOffset = direction * amplitude * context.getResources().getDisplayMetrics().density * factor;
+        float startOffset = direction * 60f * context.getResources().getDisplayMetrics().density * factor;
         List<StaggeredView> views = new ArrayList<>();
         IdentityHashMap<View, Boolean> viewSet = new IdentityHashMap<>();
         for (int i = items.getChildCount() - 1; i >= 0; i--) {
@@ -1096,7 +981,7 @@ public final class Motion implements IXposedHookLoadPackage {
             endValue.setFloat(builder, base);
             springVelocity.setFloat(builder, -direction * velocity * entry.distanceScale * entry.speedScale);
             setStiffness.invoke(builder, 150f * entry.speedScale * entry.speedScale);
-            setDamping.invoke(builder, rising ? .7f : WORKSPACE_SINK_DAMPING);
+            setDamping.invoke(builder, .7f);
             setMinimum.invoke(builder, 1f);
             Animator animator = (Animator) build.invoke(builder, view, translateProperty);
             animator.setStartDelay(entry.delayMs);
@@ -1179,8 +1064,8 @@ public final class Motion implements IXposedHookLoadPackage {
         }
     }
 
-    private static boolean isInside(View view, ViewGroup ancestor) {
-        for (ViewParent parent = view.getParent(); parent instanceof View;
+    static boolean isInside(View view, View ancestor) {
+        for (ViewParent parent = view != null ? view.getParent() : null; parent instanceof View;
                 parent = parent.getParent()) {
             if (parent == ancestor) return true;
         }
@@ -1276,7 +1161,7 @@ public final class Motion implements IXposedHookLoadPackage {
                             if (allowed instanceof Enum && "HOME".equals(((Enum<?>) allowed).name())) {
                                 target = allowed;
                                 p.setResult(target);
-                                android.util.Log.i("PixelFling239", "diagonal NEW_TASK -> HOME vx=" + velocity.x + " vy=" + velocity.y);
+                                if (TRACE) android.util.Log.i("PixelFling239", "diagonal NEW_TASK -> HOME vx=" + velocity.x + " vy=" + velocity.y);
                             }
                         }
                     }
@@ -1292,7 +1177,7 @@ public final class Motion implements IXposedHookLoadPackage {
                     if (swipeProbe != null) swipeProbe.bind(p.thisObject, created);
                 }
             });
-            swipeProbe = HomeSwipeProbe.install(loader, launcherHandler);
+            if (TRACE) swipeProbe = HomeSwipeProbe.install(loader, launcherHandler);
             android.util.Log.i("PixelFling239", "15 degree quick-switch rule active; left trace=" + (swipeProbe != null));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             log("Home fling direction unavailable: " + error);

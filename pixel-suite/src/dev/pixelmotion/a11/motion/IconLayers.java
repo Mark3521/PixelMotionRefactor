@@ -118,7 +118,7 @@ final class IconLayers {
                 if (frame == null || frame.opening || frame.fastFinish || !frame.tailStarted
                         || frame.tailSettled || ((View) p.thisObject).getWindowToken() == null) return;
                 View icon = (View) p.thisObject;
-                Motion.log("v8.3 hold foreground until landing recoil settles: offset="
+                if (Motion.TRACE) Motion.log("v8.3 hold foreground until landing recoil settles: offset="
                         + frame.tailX + "," + frame.tailY);
                 long generation = ++frame.endGeneration;
                 long deadline = System.nanoTime() + (long) (520_000_000L * frame.tailDurationScale);
@@ -233,7 +233,7 @@ final class IconLayers {
                     fg.draw(canvas);
                     if (!frame.logged) {
                         frame.logged = true;
-                        Motion.log("v8 first adaptive foreground: opening=" + frame.opening
+                        if (Motion.TRACE) Motion.log("v8 first adaptive foreground: opening=" + frame.opening
                                 + ", progress=" + frame.progress
                                 + ", background=" + frame.coverage + "/255, thumbnail="
                                 + (artist.get(p.thisObject) != null));
@@ -301,7 +301,7 @@ final class IconLayers {
                     frame.landingSpring.start(foregroundX - finalX, foregroundY - finalY, vx, vy);
                     frame.tailStartNanos = now;
                     frame.tailStarted = true;
-                    Motion.log("v8.3 foreground momentum handoff: remaining=" + distance
+                    if (Motion.TRACE) Motion.log("v8.3 foreground momentum handoff: remaining=" + distance
                             + "px, position=" + (foregroundX - finalX) + "," + (foregroundY - finalY)
                             + ", velocity=" + vx + "," + vy + ", a10Offset=" + frame.tailX
                             + "," + frame.tailY + ", durationScale=" + durationScale);
@@ -324,14 +324,14 @@ final class IconLayers {
         if (!frame.tailPeaked && projectedVelocity <= 0f) {
             frame.tailPeaked = true;
             frame.landingSpring.settle();
-            Motion.log("v8.3 landing foreground momentum peak: age="
+            if (Motion.TRACE) Motion.log("v8.3 landing foreground momentum peak: age="
                     + (now - frame.tailStartNanos) / 1_000_000L + "ms, absolute="
                     + frame.landingSpring.x() + "," + frame.landingSpring.y()
                     + ", relative=" + frame.tailX + "," + frame.tailY);
         }
         if (!frame.tailSettled && frame.landingSpring.isSettled()) {
             frame.tailSettled = true;
-            Motion.log("v8.3 foreground momentum settled: age="
+            if (Motion.TRACE) Motion.log("v8.3 foreground momentum settled: age="
                     + (now - frame.tailStartNanos) / 1_000_000L + "ms");
         }
         return active;
