@@ -31,7 +31,7 @@ public final class ClassicClock {
             Class.forName(API+"ClockFaceLayout",false,loader);
             try { ClockPlacement.install(loader); } catch (Throwable error) { XposedBridge.log("PixelClassicClock: legacy placement unavailable: " + error); warn(error); }
             try { InlineSmartspace.install(loader); }
-            catch(ReflectiveOperationException | RuntimeException | LinkageError error){XposedBridge.log("PixelClassicClock: Smartspace summary hook unavailable: " + error);warn(error);}
+            catch(Throwable error){XposedBridge.log("PixelClassicClock: Smartspace summary hook unavailable: " + error);warn(error);}
             XposedBridge.hookMethod(create,new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (p.hasThrowable() || p.getResult()==null || Looper.myLooper()!=Looper.getMainLooper()) return;
