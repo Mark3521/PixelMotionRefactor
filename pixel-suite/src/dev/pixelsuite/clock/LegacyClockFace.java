@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.util.TypedValue;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,11 +23,28 @@ final class LegacyClockFace {
     static final class Host extends FrameLayout {
         View activeFace;
         ClockPlacement placement;
+        private int lastLoggedWidth = -1, lastLoggedHeight = -1;
 
         Host(Context context) {
             super(context);
             setClipChildren(false);
             setClipToPadding(false);
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            Log.i("PixelClassicClock", "clock host attached id=" + getId() + " tag=" + getTag()
+                    + " measured=" + getMeasuredWidth() + "x" + getMeasuredHeight());
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w != lastLoggedWidth || h != lastLoggedHeight) {
+                lastLoggedWidth = w;
+                lastLoggedHeight = h;
+                Log.i("PixelClassicClock", "clock host size id=" + getId() + " tag=" + getTag()
+                        + " size=" + w + "x" + h + " scale=" + getScaleX() + "x" + getScaleY());
+            }
         }
 
         float digitsCenterY() {
@@ -50,6 +68,7 @@ final class LegacyClockFace {
     LegacyClockFace(Context context, boolean small) {
         Host host = new Host(context);
         host.setId(ClockServices.Ids.clock_view);
+        host.setTag(small ? "pixelmotion-small-clock" : "pixelmotion-large-clock");
         LinearLayout face = new LinearLayout(context);
         face.setOrientation(LinearLayout.VERTICAL);
         face.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -100,6 +119,9 @@ final class LegacyClockFace {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         view = host;
+        Log.i("PixelClassicClock", "legacy face created tag=" + host.getTag()
+                + " timeSizePx=" + regular.getTextSize() + " timeSizeSp=" + (small ? 72 : 104)
+                + " summarySizePx=" + summary.getTextSize());
     }
 
     private static int dp(Context context, int value) {
