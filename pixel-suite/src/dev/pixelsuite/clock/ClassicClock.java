@@ -139,6 +139,7 @@ public final class ClassicClock {
         final Object nativeFace, nativeLayout, layout, proxy, events, animations, config;
         final LegacyClockFace old;
         final Context context;
+        boolean viewsReported;
         Face(ClassLoader loader,Context context,Object nativeFace,boolean small) throws Exception {
             this.context=context; this.nativeFace=nativeFace;
             nativeLayout=call(nativeFace,"getLayout");
@@ -151,8 +152,21 @@ public final class ClassicClock {
             InlineSmartspace.attach(old);
             layout=Proxy.newProxyInstance(loader,new Class<?>[]{layoutApi},(p,m,a)-> {
                 if (m.getDeclaringClass()==Object.class) return object(p,m,a);
-                if ("getViews".equals(m.getName())) return Collections.singletonList(old.view);
-                return ClassicClock.invoke(nativeLayout,m,a);
+                if ("getViews".equals(m.getName())) {
+                    if (!viewsReported) {
+                        viewsReported = true;
+                        XposedBridge.log("PixelClassicClock: custom clock views requested tag="
+                                + old.view.getTag() + " id=" + old.view.getId()
+                                + " textSizePx=" + ((LegacyClockFace.Host)old.view).findViewById(ClockServices.Ids.default_clock_view).getTextSize());
+                    }
+                    return Collections.singletonList(old.view);
+                }
+                Object result = ClassicClock.invoke(nativeLayout,m,a);
+                if ("applyConstraints".equals(m.getName()) || "applyPreviewConstraints".equals(m.getName())) {
+                    XposedBridge.log("PixelClassicClock: native layout " + m.getName()
+                            + " delegated tag=" + old.view.getTag());
+                }
+                return result;
             });
             // DefaultClockFaceLayout's existing elements use this view through their
             // owner. Keep the real elements, scene keys, modifiers and burnInAware.
