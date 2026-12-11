@@ -126,23 +126,30 @@ final class InlineSmartspace {
         Class<?> targetClass = Class.forName("android.app.smartspace.SmartspaceTarget", false, loader);
         Method feature = targetClass.getMethod("getFeatureType");
         Method targetId = targetClass.getMethod("getSmartspaceTargetId");
-        Method template = targetClass.getMethod("getTemplateData");
+        Method template = null;
+        Method[] itemGetters = null;
+        Method itemText = null;
+        Method textValue = null;
+        try {
+            template = targetClass.getMethod("getTemplateData");
+            Class<?> dataType = template.getReturnType();
+            itemGetters = new Method[] {
+                    dataType.getMethod("getPrimaryItem"),
+                    dataType.getMethod("getSubtitleItem"),
+                    dataType.getMethod("getSubtitleSupplementalItem"),
+                    dataType.getMethod("getSupplementalLineItem")
+            };
+            itemText = itemGetters[0].getReturnType().getMethod("getText");
+            textValue = itemText.getReturnType().getMethod("getText");
+        } catch (ReflectiveOperationException unavailableTemplateApi) {
+            log("Smartspace template text API unavailable; using WeatherData extras");
+        }
         Method created = targetClass.getMethod("getCreationTimeMillis");
         int weatherFeature = 1;
         try {
             Field field = targetClass.getField("FEATURE_WEATHER");
             weatherFeature = field.getInt(null);
         } catch (ReflectiveOperationException ignored) { }
-
-        Class<?> dataType = template.getReturnType();
-        Method[] itemGetters = new Method[] {
-                dataType.getMethod("getPrimaryItem"),
-                dataType.getMethod("getSubtitleItem"),
-                dataType.getMethod("getSubtitleSupplementalItem"),
-                dataType.getMethod("getSupplementalLineItem")
-        };
-        Method itemText = itemGetters[0].getReturnType().getMethod("getText");
-        Method textValue = itemText.getReturnType().getMethod("getText");
 
         LocalDate today = LocalDate.now(ZoneId.systemDefault());
         String todayText = "";
@@ -161,8 +168,8 @@ final class InlineSmartspace {
             if (!weather) continue;
 
             ArrayList<String> parts = new ArrayList<>();
-            Object data = template.invoke(target);
-            if (data != null) {
+            Object data = template == null ? null : template.invoke(target);
+            if (data != null && itemGetters != null) {
                 for (Method getter : itemGetters) {
                     Object item = getter.invoke(data);
                     Object text = item == null ? null : itemText.invoke(item);
