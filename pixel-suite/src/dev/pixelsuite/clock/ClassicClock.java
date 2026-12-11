@@ -221,6 +221,7 @@ public final class ClassicClock {
     static void warn(Throwable error) {
         if(warned)return;warned=true;
         if(error instanceof InvocationTargetException && error.getCause()!=null)error=error.getCause();
+        XposedBridge.log("PixelClassicClock: lockscreen clock hook unavailable: " + Log.getStackTraceString(error));
         Log.w("PixelClassicClock","Q clock unavailable; retaining native clock",error);
     }
 }
