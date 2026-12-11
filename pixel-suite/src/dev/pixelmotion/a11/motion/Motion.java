@@ -60,7 +60,7 @@ public final class Motion implements IXposedHookLoadPackage {
     private static final float WORKSPACE_SHIFT_VELOCITY = 6f;
     private static boolean loggedAnchor, loggedRetarget, loggedSync, loggedClip,
             loggedOpeningCurve, installed, openDurationStretched, loggedBackSink, loggedShift,
-            dockLaunch, loggedRecentsDock;
+            dockLaunch, loggedRecentsDock, loggedOpenStartFallback, loggedOpenFrame, loggedOpenRunner;
 
     @Override public void handleLoadPackage(final LoadPackageParam pkg) throws Throwable {
         if (!PKG.equals(pkg.packageName) || !PKG.equals(pkg.processName) || Build.VERSION.SDK_INT != 37) return;
@@ -106,13 +106,17 @@ public final class Motion implements IXposedHookLoadPackage {
         Class<?> launcher = load(LAUNCHER, loader);
         final Field workspace = field(launcher, "mWorkspace");
         final Field hotseat = field(launcher, "mHotseat");
+        final Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
+        // Install app-opening hooks before the larger workspace hook graph so an
+        // unrelated workspace reflection failure cannot disable app launches.
+        if (iconMotion) try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
+        catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
         if (workspaceMotion) WorkspaceMotion.install();
         if (workspaceMotion) try { WorkspaceReturn.install(loader); }
         catch (ReflectiveOperationException error) { log("Workspace touch hooks unavailable: " + error); }
         try { RevealScaleCleanup.install(loader); }
         catch (ReflectiveOperationException error) { log("Reveal scale cleanup unavailable: " + error); }
         Class<?> spring = load(UTIL + "RectFSpringAnim", loader);
-        Class<?> deviceProfile = load("com.android.launcher3.DeviceProfile", loader);
         final Field listeners = field(spring, "mAnimatorListeners");
         final Field tracking = field(spring, "mTracking");
         final Field startRect = field(spring, "mStartRect");
@@ -129,8 +133,9 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field pendingAnimation = field(scaling, "animation");
         final Field revealCurve = field(scaling, "SCALE_INTERPOLATOR");
         final Field pendingSet = field(load("com.android.launcher3.anim.AnimatedPropertySetter", loader), "mAnim");
-        java.lang.reflect.Constructor<?> scalingConstructor = scaling.getDeclaredConstructor(
-                load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring, RectF.class, boolean.class, boolean.class);
+        java.lang.reflect.Constructor<?> scalingConstructor = findScalingConstructor(
+                scaling, load("com.android.launcher3.uioverrides.QuickstepLauncher", loader), spring);
+        log("ScalingWorkspaceRevealAnim constructor: " + scalingConstructor);
         Class<?> retarget = load(UTIL + "ScalingWorkspaceRevealAnim$2", loader);
         final Field retargetSpring = field(retarget, "$siblingAnimation");
         Method retargetUpdate = method(retarget, "onAnimationUpdate", android.animation.ValueAnimator.class);
@@ -360,9 +365,7 @@ public final class Motion implements IXposedHookLoadPackage {
             catch (Throwable error) { log("Icon layer hooks unavailable: " + error); }
             try { ClosingBlur.install(loader); }
             catch (Throwable error) { log("Closing blur hook unavailable: " + error); }
-            try { installOpeningCurve(loader, launcher, workspace, hotseat, deviceProfile); }
-            catch (Throwable error) { log("A11 opening curve hook unavailable: " + error); }
-        }
+         }
         if (workspaceMotion) try { installBackHomeSink(loader, launcher, workspace, hotseat, deviceProfile); }
         catch (Throwable error) { log("A11 back-home sink unavailable: " + error); }
         try {
@@ -474,6 +477,12 @@ public final class Motion implements IXposedHookLoadPackage {
         final Field windowRadius = field(runner, "mWindowRadius");
         final Field iconAlpha = field(runner, "mIconAlpha");
         final Field cropToInset = field(runner, "val$cropToInset");
+        // Launcher 907 stores the real launcher icon bounds separately from floating-view bounds.
+        final Field launchCrop = field(runner, "val$crop");
+        final Field launcherIconBounds = field(runner, "val$launcherIconBounds");
+        final Field launchIconView = field(runner, "val$v");
+        final Field bottomInsetPos = field(runner, "val$bottomInsetPos");
+        final Field floatingView = field(runner, "val$floatingView");
         final Field interpolator = field(prop, "interpolator");
         final Method update = method(runner, "onUpdate", float.class, boolean.class);
         final Class<?> transition = load("com.android.launcher3.QuickstepTransitionManager", loader);
@@ -509,6 +518,34 @@ public final class Motion implements IXposedHookLoadPackage {
         } catch (Throwable error) {
             log("v8 app open duration hook unavailable: " + error);
         }
+        // Verify duration at the last safe point: Launcher may adjust it after listener registration.
+        try {
+            final Field updateListeners = field(ValueAnimator.class, "mUpdateListeners");
+            XposedBridge.hookMethod(method(ValueAnimator.class, "start"), new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (!onUiThread() || !(p.thisObject instanceof ValueAnimator)) return;
+                    List<?> attached = (List<?>) updateListeners.get(p.thisObject);
+                    if (attached == null) return;
+                    for (Object listener : attached) {
+                        if (!openingRunner.isInstance(listener)) continue;
+                        OpeningTiming timing = OPENING_CURVES.get(listener);
+                        long expected = timing == null ? OPEN_TOTAL_MS : OpeningTiming.TOTAL_MS;
+                        ValueAnimator animator = (ValueAnimator) p.thisObject;
+                        long previous = animator.getDuration();
+                        if (previous != expected) animator.setDuration(expected);
+                        OPEN_ANIMATORS.put(animator, timing != null);
+                        if (!loggedOpenStartFallback) {
+                            loggedOpenStartFallback = true;
+                            log("app open start verified: duration " + previous + " -> "
+                                    + expected + " ms; timing=" + (timing == null ? "default" : timing));
+                        }
+                        return;
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            log("v8 app open start verification unavailable: " + error);
+        }
         try {
             Class<?> result = load("com.android.launcher3.LauncherAnimationRunner$AnimationResult", loader);
             XposedBridge.hookMethod(method(result, "setAnimation", AnimatorSet.class, Context.class,
@@ -525,6 +562,10 @@ public final class Motion implements IXposedHookLoadPackage {
         final XC_MethodHook curveHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) throws Throwable {
                 if (!onUiThread()) return;
+                if (!loggedOpenFrame) {
+                    loggedOpenFrame = true;
+                    log("app open runner frame hook active");
+                }
                 Object target = p.thisObject;
                 OpeningTiming timing = OPENING_CURVES.get(target);
                 if (timing != null) {
@@ -550,15 +591,18 @@ public final class Motion implements IXposedHookLoadPackage {
                     if (p.hasThrowable() || OPENING_CURVES.containsKey(p.thisObject)) return;
                     Object manager = transitionOwner.get(p.thisObject);
                     OpeningTiming timing = null;
-                    // Runner 907 receives the original icon view and bounds for this launch.
-                    Rect target = (Rect) p.args[9];
-                    RectF source = (RectF) p.args[10];
+                    // Launcher 907's morph uses val$crop and val$launcherIconBounds;
+                    // val$floatingIconBounds is not the source rectangle for this animation.
+                    Rect target = (Rect) launchCrop.get(p.thisObject);
+                    RectF source = (RectF) launcherIconBounds.get(p.thisObject);
+                    View iconView = (View) launchIconView.get(p.thisObject);
                     if (openDurationStretched && onUiThread() && iconSource != null
-                            && iconSource.matches((View) p.args[11], target, source)) {
-                        int[] offset = (int[]) p.args[12];
+                            && target != null && source != null && iconView != null
+                            && iconSource.matches(iconView, target, source)) {
+                        int[] offset = (int[]) bottomInsetPos.get(p.thisObject);
                         Object currentProfile = profile.get(manager);
                         Object workspaceGrid = currentProfile == null ? null : grid.get(currentProfile);
-                        if (workspaceGrid != null) {
+                        if (workspaceGrid != null && offset != null && offset.length > 1) {
                             timing = OpeningTiming.select(source.top, source.centerY(),
                                     target.centerY() - offset[1], cellHeight.getInt(workspaceGrid));
                         }
@@ -566,7 +610,15 @@ public final class Motion implements IXposedHookLoadPackage {
                     applyOpeningCurve(p.thisObject, dx, dy, iconScale, cropCenterX,
                             cropCenterY, cropWidth, cropHeight, windowRadius, iconAlpha, interpolator, timing);
                     OPENING_CURVES.put(p.thisObject, timing);
-                    IconLayers.setOpeningFade((View) p.args[14], timing != null && !(Boolean) p.args[13]);
+                    IconLayers.setOpeningFade((View) floatingView.get(p.thisObject),
+                            timing != null && !cropToInset.getBoolean(p.thisObject));
+                    if (!loggedOpenRunner) {
+                        loggedOpenRunner = true;
+                        log("app opening runner created: icon="
+                                + (iconView == null ? "null" : iconView.getClass().getName())
+                                + ", crop=" + target + ", launcherIconBounds=" + source
+                                + ", profileTiming=" + timing + ", durationHook=" + openDurationStretched);
+                    }
                     // Sign-flipped version of the back-to-home sink: the grid
                     // starts below its resting place and rises as the app opens.
                     Object owner = manager == null ? null : transitionLauncher.get(manager);
@@ -1182,6 +1234,43 @@ public final class Motion implements IXposedHookLoadPackage {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             log("Home fling direction unavailable: " + error);
         }
+    }
+
+    /**
+     * Launcher 907 adds trailing boolean options to ScalingWorkspaceRevealAnim.
+     * Match stable leading types, allow trailing booleans, and preserve the
+     * call-site values by hooking the constructor rather than replacing it.
+     */
+    private static Constructor<?> findScalingConstructor(Class<?> type, Class<?> launcher,
+            Class<?> spring) throws NoSuchMethodException {
+        Constructor<?> match = null;
+        for (Constructor<?> candidate : type.getDeclaredConstructors()) {
+            Class<?>[] parameters = candidate.getParameterTypes();
+            if (parameters.length < 5 || parameters[0] != launcher
+                    || parameters[1] != spring || parameters[2] != RectF.class
+                    || parameters[3] != boolean.class || parameters[4] != boolean.class) {
+                continue;
+            }
+            boolean compatible = true;
+            for (int i = 5; i < parameters.length; i++) {
+                if (parameters[i] != boolean.class) {
+                    compatible = false;
+                    break;
+                }
+            }
+            if (!compatible) continue;
+            if (match == null || parameters.length > match.getParameterTypes().length) {
+                match = candidate;
+            } else if (parameters.length == match.getParameterTypes().length) {
+                throw new NoSuchMethodException("Ambiguous ScalingWorkspaceRevealAnim constructors: "
+                        + match + " and " + candidate);
+            }
+        }
+        if (match == null) {
+            throw new NoSuchMethodException("No compatible ScalingWorkspaceRevealAnim constructor in "
+                    + type.getName());
+        }
+        return match;
     }
 
     static boolean onUiThread() { return Looper.myLooper() == Looper.getMainLooper(); }
