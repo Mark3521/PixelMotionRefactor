@@ -1,6 +1,5 @@
 package dev.pixelsuite.clock;
 
-import android.app.smartspace.SmartspaceTarget;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,6 +47,12 @@ final class InlineSmartspace {
             Collections.synchronizedMap(new WeakHashMap<Class<?>, Boolean>());
 
     private InlineSmartspace() { }
+
+    // Compatibility helpers used by the optional legacy ConstraintSet placement code.
+    static android.widget.TextView label(android.view.View view) { return null; }
+    static int dp(android.view.View view, int value) {
+        return Math.round(value * view.getResources().getDisplayMetrics().density);
+    }
 
     static void attach(LegacyClockFace face) {
         if (face == null) return;
