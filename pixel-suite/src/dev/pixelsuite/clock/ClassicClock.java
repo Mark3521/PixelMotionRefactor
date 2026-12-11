@@ -29,9 +29,9 @@ public final class ClassicClock {
             Class.forName(API+"ClockController",false,loader).getMethod("getSmallClock");
             Class.forName(API+"ClockFaceController",false,loader).getMethod("getLayout");
             Class.forName(API+"ClockFaceLayout",false,loader);
-            try { ClockPlacement.install(loader); } catch (Throwable error) { warn(error); }
+            try { ClockPlacement.install(loader); } catch (Throwable error) { XposedBridge.log("PixelClassicClock: legacy placement unavailable: " + error); warn(error); }
             try { InlineSmartspace.install(loader); }
-            catch(ReflectiveOperationException | RuntimeException | LinkageError error){warn(error);}
+            catch(ReflectiveOperationException | RuntimeException | LinkageError error){XposedBridge.log("PixelClassicClock: Smartspace summary hook unavailable: " + error);warn(error);}
             XposedBridge.hookMethod(create,new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (p.hasThrowable() || p.getResult()==null || Looper.myLooper()!=Looper.getMainLooper()) return;
@@ -42,6 +42,7 @@ public final class ClassicClock {
             deopt(loader,"com.android.systemui.keyguard.data.repository.KeyguardClockRepositoryImpl$special$$inlined$map$2$2","emit");
             deopt(loader,"com.android.systemui.keyguard.ui.view.layout.sections.ClockSection","applyConstraints");
             installed=true;
+            XposedBridge.log("PixelClassicClock: ClockRegistry.createCurrentClock hook installed");
         } catch (Throwable error) { warn(error); }
     }
 
@@ -49,6 +50,7 @@ public final class ClassicClock {
         if (Proxy.isProxyClass(nativeClock.getClass()) && Proxy.getInvocationHandler(nativeClock) instanceof Controller) return nativeClock;
         Controller controller = new Controller(loader,context,nativeClock);
         Object result=proxy(loader,"ClockController",controller);
+        XposedBridge.log("PixelClassicClock: native clock controller wrapped with Compose ClockFaceLayout adapter");
         // Publish only after both faces, all APIs and the proxy have been prepared.
         try { controller.small.commit(); controller.large.commit(); }
         catch (Throwable error) {
