@@ -8,8 +8,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextClock;
+import android.widget.TextView;
 
 /**
  * Android 10-style single-line clock adapted to the Gradle refactor build.
@@ -25,18 +26,6 @@ final class LegacyClockFace {
             super(context);
             setClipChildren(false);
             setClipToPadding(false);
-        }
-
-        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            TextClock time = findViewById(ClockServices.Ids.default_clock_view);
-            if (time == null || time.getBaseline() < 0) return;
-            Rect digits = new Rect();
-            String text = time.getText().toString();
-            time.getPaint().getTextBounds(text, 0, text.length(), digits);
-            int bottom = time.getBaseline() + digits.bottom + time.getPaddingBottom();
-            setMeasuredDimension(getMeasuredWidth(),
-                    resolveSize(Math.min(getMeasuredHeight(), bottom), heightMeasureSpec));
         }
 
         float digitsCenterY() {
@@ -55,11 +44,14 @@ final class LegacyClockFace {
     final ViewGroup view;
     private final ClockServices.LegacyTextClock regular;
     private final ClockServices.LegacyTextClock bold;
+    private final TextView summary;
 
     LegacyClockFace(Context context, boolean small) {
         Host host = new Host(context);
         host.setId(ClockServices.Ids.clock_view);
-        FrameLayout face = new FrameLayout(context);
+        LinearLayout face = new LinearLayout(context);
+        face.setOrientation(LinearLayout.VERTICAL);
+        face.setGravity(Gravity.CENTER_HORIZONTAL);
         face.setClipChildren(false);
         face.setClipToPadding(false);
         regular = new ClockServices.LegacyTextClock(context, null);
@@ -68,14 +60,13 @@ final class LegacyClockFace {
         regular.setGravity(Gravity.CENTER);
         regular.setIncludeFontPadding(false);
         regular.setTextColor(Color.WHITE);
-        regular.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 44f);
+        regular.setTextSize(TypedValue.COMPLEX_UNIT_SP, small ? 72f : 104f);
         regular.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         regular.setFormat12Hour("h:mm");
         regular.setFormat24Hour("kk:mm");
         regular.setPadding(0, 0, 0, dp(context, 4));
-        FrameLayout.LayoutParams timeParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         face.addView(regular, timeParams);
 
         bold = new ClockServices.LegacyTextClock(context, null);
@@ -85,13 +76,25 @@ final class LegacyClockFace {
         bold.setGravity(Gravity.CENTER);
         bold.setIncludeFontPadding(false);
         bold.setTextColor(Color.WHITE);
-        bold.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 44f);
+        bold.setTextSize(TypedValue.COMPLEX_UNIT_SP, small ? 72f : 104f);
         bold.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         bold.setFormat12Hour("h:mm");
         bold.setFormat24Hour("kk:mm");
-        face.addView(bold, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER));
+        face.addView(bold, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        summary = new TextView(context);
+        summary.setSingleLine(true);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        summary.setIncludeFontPadding(false);
+        summary.setGravity(Gravity.CENTER);
+        summary.setTextColor(Color.WHITE);
+        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        summary.setVisibility(View.GONE);
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        summaryParams.topMargin = dp(context, 8);
+        face.addView(summary, summaryParams);
         host.addView(face, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -100,6 +103,12 @@ final class LegacyClockFace {
 
     private static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    void summary(String value) {
+        String text = value == null ? "" : value.trim();
+        summary.setText(text);
+        summary.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     void tick() {
