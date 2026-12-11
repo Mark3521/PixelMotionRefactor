@@ -8,6 +8,7 @@ import dev.pixelmotion.a11.motion.Motion;
 import dev.pixelsuite.splash.HomeSplash;
 import dev.pixelsuite.splash.LaunchOrigin;
 import dev.pixelsuite.splash.ShellSplash;
+import dev.pixelsuite.clock.ClassicClock;
 
 /**
  * Minimal Xposed entry point for Pixel Launcher desktop animations.
@@ -29,6 +30,9 @@ public final class DesktopMotionModule implements IXposedHookLoadPackage {
         if ("com.android.systemui".equals(pkg.packageName)
                 && "com.android.systemui".equals(pkg.processName)) {
             ShellSplash.install(pkg.classLoader);
+            if (FeatureConfig.enabled(FeatureConfig.CLASSIC_CLOCK, true)) {
+                ClassicClock.install(pkg.classLoader);
+            }
             return;
         }
 

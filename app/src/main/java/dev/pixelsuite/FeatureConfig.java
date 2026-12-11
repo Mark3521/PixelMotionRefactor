@@ -12,6 +12,7 @@ public final class FeatureConfig {
     public static final String MOTION_WORKSPACE_MIN_DP = "motion_workspace_min_dp";
     public static final int WORKSPACE_MIN_DEFAULT_DP = 22;
     public static final String MOTION_PAGE = "motion_page_recoil";
+    public static final String CLASSIC_CLOCK = "system_classic_lockscreen_clock";
 
     private FeatureConfig() { }
 
@@ -20,6 +21,7 @@ public final class FeatureConfig {
     }
 
     public static boolean enabled(String key, boolean fallback) {
+        if (CLASSIC_CLOCK.equals(key)) return true;
         if (MOTION_ICON.equals(key)
                 || MOTION_CONTENT_SCALE.equals(key)
                 || MOTION_WALLPAPER.equals(key)
