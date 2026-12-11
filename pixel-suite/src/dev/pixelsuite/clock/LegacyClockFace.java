@@ -53,8 +53,8 @@ final class LegacyClockFace {
     }
 
     final ViewGroup view;
-    private final TextClock regular;
-    private final TextClock bold;
+    private final ClockServices.LegacyTextClock regular;
+    private final ClockServices.LegacyTextClock bold;
 
     LegacyClockFace(Context context, boolean small) {
         Host host = new Host(context);
