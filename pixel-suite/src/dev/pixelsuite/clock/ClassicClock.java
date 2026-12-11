@@ -16,7 +16,6 @@ import java.util.Collections;
 /** Q clock views inside Android 17's native clock faces and burn-in-aware layouts. */
 public final class ClassicClock {
     private static final String API = "com.android.systemui.plugins.keyguard.ui.clocks.";
-    private static final String LAYOUT = "com.android.systemui.customization.clocks.view.DefaultClockFaceLayout";
     private static boolean installed, warned;
 
     private ClassicClock() { }
@@ -29,8 +28,8 @@ public final class ClassicClock {
             // Validate the host contract before installing any interception.
             Class.forName(API+"ClockController",false,loader).getMethod("getSmallClock");
             Class.forName(API+"ClockFaceController",false,loader).getMethod("getLayout");
-            Class.forName(LAYOUT,false,loader).getDeclaredField("view");
-            ClockPlacement.install(loader);
+            Class.forName(API+"ClockFaceLayout",false,loader);
+            try { ClockPlacement.install(loader); } catch (Throwable error) { warn(error); }
             try { InlineSmartspace.install(loader); }
             catch(ReflectiveOperationException | RuntimeException | LinkageError error){warn(error);}
             XposedBridge.hookMethod(create,new XC_MethodHook() {
@@ -64,6 +63,7 @@ public final class ClassicClock {
         if(c==null)return;
         boolean large = Boolean.TRUE.equals(call(field(model.getClass(),"isLargeClockVisible").get(model),"getValue"));
         boolean centered = Boolean.TRUE.equals(call(field(model.getClass(),"clockShouldBeCentered").get(model),"getValue"));
+        if (c.placement == null) return;
         c.placement.apply(constraints, large, centered,
                 c.small.old.view.getParent() instanceof android.view.ViewGroup
                         ? (android.view.ViewGroup)c.small.old.view.getParent() : null);
@@ -79,11 +79,11 @@ public final class ClassicClock {
     }
     static Object targetLayout(Object clock,boolean target) {
         Controller c=controller(clock);
-        return c==null?null:target?c.large.layout:c.small.layout;
+        return c==null || c.placement==null?null:target?c.large.layout:c.small.layout;
     }
     static android.transition.Transition movement(Object model) throws Exception {
         Controller c=controller(current(model));
-        return c==null?null:c.placement.movement(c.large.old.view);
+        return c==null || c.placement==null?null:c.placement.movement(c.large.old.view);
     }
 
     private static final class Controller implements InvocationHandler {
@@ -99,7 +99,7 @@ public final class ClassicClock {
             small=new Face(loader,context,call(nativeClock,"getSmallClock"),true);
             large=new Face(loader,context,call(nativeClock,"getLargeClock"),false);
             ((LegacyClockFace.Host)small.old.view).activeFace=large.old.view;
-            placement=new ClockPlacement(loader,context,small.old.view,large.old.view);
+            placement=ClockPlacement.isInstalled() ? new ClockPlacement(loader,context,small.old.view,large.old.view) : null;
             ((LegacyClockFace.Host)large.old.view).placement=placement;
             Object originalEvents=call(nativeClock,"getEvents");
             events=proxy(loader,"ClockEvents",(p,m,a)-> {
@@ -134,24 +134,23 @@ public final class ClassicClock {
     }
 
     private static final class Face implements InvocationHandler {
-        final Object nativeFace, layout, proxy, events, animations, config;
+        final Object nativeFace, nativeLayout, layout, proxy, events, animations, config;
         final LegacyClockFace old;
-        final Field viewField, viewsField, modifierField;
-        final Object originalView, originalViews, originalModifier, neutralModifier;
         final Context context;
-        boolean committed;
         Face(ClassLoader loader,Context context,Object nativeFace,boolean small) throws Exception {
             this.context=context; this.nativeFace=nativeFace;
-            layout=call(nativeFace,"getLayout");
-            if (!LAYOUT.equals(layout.getClass().getName())) throw new IllegalStateException("Unsupported clock layout");
-            viewField=field(layout.getClass(),"view"); viewsField=field(layout.getClass(),"views");
-            modifierField=field(layout.getClass(),"largeClockModifier");
-            originalView=viewField.get(layout); originalViews=viewsField.get(layout); originalModifier=modifierField.get(layout);
-            neutralModifier=field(layout.getClass(),"smallClockModifier").get(layout);
-            if (!(originalView instanceof View) || ((View)originalView).getParent()!=null)
-                throw new IllegalStateException("Clock already attached");
+            nativeLayout=call(nativeFace,"getLayout");
+            Class<?> layoutApi=Class.forName(API+"ClockFaceLayout",false,loader);
+            if (!layoutApi.isInstance(nativeLayout)) throw new IllegalStateException("Unsupported ClockFaceLayout API");
+            View originalView=(View)call(nativeFace,"getView");
+            if (originalView.getParent()!=null) throw new IllegalStateException("Clock already attached");
             old=new LegacyClockFace(context,small);
-            old.view.setId(((View)originalView).getId());
+            old.view.setId(originalView.getId());
+            layout=Proxy.newProxyInstance(loader,new Class<?>[]{layoutApi},(p,m,a)-> {
+                if (m.getDeclaringClass()==Object.class) return object(p,m,a);
+                if ("getViews".equals(m.getName())) return Collections.singletonList(old.view);
+                return ClassicClock.invoke(nativeLayout,m,a);
+            });
             // DefaultClockFaceLayout's existing elements use this view through their
             // owner. Keep the real elements, scene keys, modifiers and burnInAware.
             config=Class.forName(API+"ClockFaceConfig",false,loader).getConstructor().newInstance();
@@ -177,19 +176,8 @@ public final class ClassicClock {
             try { old.theme(((Number)theme.getClass().getMethod("getDefaultColor",Context.class).invoke(theme,context)).intValue()); }
             catch (ReflectiveOperationException error) { warn(error); }
         }
-        void commit() throws IllegalAccessException {
-            committed=true;
-            viewField.set(layout,old.view); viewsField.set(layout,Collections.singletonList(old.view));
-            // FlexClock's large-only callback closes over its hidden digit grid.
-            // The default neutral modifier keeps the outer native burn-in modifier.
-            modifierField.set(layout,neutralModifier);
-        }
-        void restore() {
-            if (!committed) return;
-            try { viewField.set(layout,originalView); viewsField.set(layout,originalViews); modifierField.set(layout,originalModifier); }
-            catch (IllegalAccessException error) { warn(error); }
-            committed=false;
-        }
+        void commit() { }
+        void restore() { }
         @Override public Object invoke(Object p,Method method,Object[] args) throws Throwable {
             if (method.getDeclaringClass()==Object.class) return object(p,method,args);
             switch(method.getName()) {
