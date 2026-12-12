@@ -9,8 +9,35 @@ import android.util.Log;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
 public final class LaunchOrigin {
+    private static IBinder unwrapCookie(Object value) throws Exception {
+        if (value instanceof IBinder) return (IBinder) value;
+        if (value == null) return null;
+        Class<?> type = value.getClass();
+        for (String name : new String[] {"binder", "mBinder"}) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    Field field = current.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object candidate = field.get(value);
+                    if (candidate instanceof IBinder) return (IBinder) candidate;
+                } catch (NoSuchFieldException ignored) { }
+            }
+        }
+        for (String name : new String[] {"getBinder", "getToken"}) {
+            try {
+                Method method = type.getDeclaredMethod(name);
+                method.setAccessible(true);
+                Object candidate = method.invoke(value);
+                if (candidate instanceof IBinder) return (IBinder) candidate;
+            } catch (NoSuchMethodException ignored) { }
+        }
+        Log.w("PixelSuiteSplash", "Unsupported ActivityRecord launch-cookie type: " + type.getName());
+        return null;
+    }
+
     public static void install(ClassLoader loader) {
         try {
             Class<?> task=loader.loadClass("com.android.server.wm.Task"), record=loader.loadClass("com.android.server.wm.ActivityRecord"), window=loader.loadClass("android.window.StartingWindowInfo");
@@ -25,7 +52,7 @@ public final class LaunchOrigin {
                     IBinder key=null;
                     if (SplashPolicy.LAUNCHER.equals(caller.get(activity)) && SplashPolicy.freshWindow(1,flags.getInt(result)) && from!=null && from.getComponent()!=null
                             && Intent.ACTION_MAIN.equals(from.getAction()) && from.hasCategory(Intent.CATEGORY_LAUNCHER)
-                            && SplashPolicy.fresh(from.getLongExtra(SplashPolicy.STAMP,0L),SystemClock.uptimeMillis())) key=(IBinder)cookie.get(activity);
+                            && SplashPolicy.fresh(from.getLongExtra(SplashPolicy.STAMP,0L),SystemClock.uptimeMillis())) key=unwrapCookie(cookie.get(activity));
                     if (key!=null || base.hasExtra(SplashPolicy.COOKIE)) {
                         Intent copy=new Intent(base); copy.removeExtra(SplashPolicy.COOKIE);
                         if (key!=null) {
