@@ -15,6 +15,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Method;
 import java.util.WeakHashMap;
 
 public final class HomeSplash {
@@ -30,6 +31,32 @@ public final class HomeSplash {
         ComponentName target;
         volatile boolean accepted;
         Ticket(Object load) { this.load = load; }
+    }
+
+    private static IBinder unwrapCookie(Object value) throws Exception {
+        if (value instanceof IBinder) return (IBinder) value;
+        if (value == null) return null;
+        Class<?> type = value.getClass();
+        for (String name : new String[] {"binder", "mBinder"}) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    Field field = current.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object candidate = field.get(value);
+                    if (candidate instanceof IBinder) return (IBinder) candidate;
+                } catch (NoSuchFieldException ignored) { }
+            }
+        }
+        for (String name : new String[] {"getBinder", "getToken"}) {
+            try {
+                Method method = type.getDeclaredMethod(name);
+                method.setAccessible(true);
+                Object candidate = method.invoke(value);
+                if (candidate instanceof IBinder) return (IBinder) candidate;
+            } catch (NoSuchMethodException ignored) { }
+        }
+        Log.w("PixelSuiteSplash", "Unsupported ActivityOptions launch-cookie type: " + type.getName());
+        return null;
     }
 
     public static boolean nativeFrame(Object icon) { return installed && nativeIcon.get() == icon; }
@@ -83,19 +110,7 @@ public final class HomeSplash {
                     }
                     // Android 17 QPR2 / API 37.2 returns ActivityOptions.LaunchCookie,
                     // while older releases returned the underlying IBinder directly.
-                    IBinder key;
-                    if (launchCookie instanceof IBinder) {
-                        key = (IBinder) launchCookie;
-                    } else {
-                        Field binderField = launchCookie.getClass().getField("binder");
-                        Object binderValue = binderField.get(launchCookie);
-                        if (!(binderValue instanceof IBinder)) {
-                            Log.w("PixelSuiteSplash", "Unsupported launch-cookie wrapper: "
-                                    + launchCookie.getClass().getName());
-                            return;
-                        }
-                        key = (IBinder) binderValue;
-                    }
+                    IBinder key = unwrapCookie(launchCookie);
                     if (key == null) return;
                     Log.i("PixelSuiteSplash", "Launcher cookie extracted: "
                             + launchCookie.getClass().getName());
