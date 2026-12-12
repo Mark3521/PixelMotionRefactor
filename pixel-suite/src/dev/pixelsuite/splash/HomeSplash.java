@@ -81,21 +81,8 @@ public final class HomeSplash {
                         Log.i("PixelSuiteSplash", "Launcher getLaunchCookie returned null");
                         return;
                     }
-                    // Android 17 QPR2 / API 37.2 returns ActivityOptions.LaunchCookie,
-                    // while older releases returned the underlying IBinder directly.
-                    IBinder key;
-                    if (launchCookie instanceof IBinder) {
-                        key = (IBinder) launchCookie;
-                    } else {
-                        Field binderField = launchCookie.getClass().getField("binder");
-                        Object binderValue = binderField.get(launchCookie);
-                        if (!(binderValue instanceof IBinder)) {
-                            Log.w("PixelSuiteSplash", "Unsupported launch-cookie wrapper: "
-                                    + launchCookie.getClass().getName());
-                            return;
-                        }
-                        key = (IBinder) binderValue;
-                    }
+                    // Handle both legacy raw IBinder cookies and Android 17 wrapper objects.
+                    IBinder key = SplashPolicy.unwrapLaunchCookie(launchCookie);
                     if (key == null) return;
                     Log.i("PixelSuiteSplash", "Launcher cookie extracted: "
                             + launchCookie.getClass().getName());
