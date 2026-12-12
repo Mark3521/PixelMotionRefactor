@@ -15,7 +15,6 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Method;
 import java.util.WeakHashMap;
 
 public final class HomeSplash {
