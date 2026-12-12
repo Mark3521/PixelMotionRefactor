@@ -14,7 +14,7 @@ public final class LaunchOrigin {
     public static void install(ClassLoader loader) {
         try {
             Class<?> task=loader.loadClass("com.android.server.wm.Task"), record=loader.loadClass("com.android.server.wm.ActivityRecord"), window=loader.loadClass("android.window.StartingWindowInfo");
-            Field caller=record.getField("launchedFromPackage"), intent=record.getField("intent"), cookie=record.getField("mLaunchCookie");
+            Field caller=record.getField("launchedFromPackage"), intent=record.getField("intent"), cookie=record.getDeclaredField("mLaunchCookie"); cookie.setAccessible(true);
             Field flags=window.getField("startingWindowTypeParameter"), info=window.getField("taskInfo");
             XposedBridge.hookMethod(task.getDeclaredMethod("getStartingWindowInfo",record),new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam call) throws Exception {
