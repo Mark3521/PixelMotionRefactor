@@ -43,6 +43,7 @@ android {
                     include(
                         "dev/pixelmotion/a11/motion/**/*.java",
                         "dev/pixelsuite/splash/**/*.java",
+                        "dev/pixelsuite/clock/**/*.java",
                     )
                 }
             ))

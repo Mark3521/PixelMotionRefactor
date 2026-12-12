@@ -13,5 +13,5 @@ public abstract class XC_MethodHook {
         public void setObjectExtra(String key, Object value) { }
         public Object getObjectExtra(String key) { return null; }
     }
-    public class Unhook { }
+    public class Unhook { public void unhook() { } }
 }
