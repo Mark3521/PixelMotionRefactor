@@ -1,5 +1,10 @@
 package dev.pixelsuite.splash;
 
+import android.os.IBinder;
+import android.util.Log;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
 final class SplashPolicy {
     static final String LAUNCHER = "com.google.android.apps.nexuslauncher";
     static final String SHELL = "com.android.systemui";
@@ -9,6 +14,45 @@ final class SplashPolicy {
     static final int SIZE = 256;
     static final int LIFETIME = 1200;
     private static final int DESKTOP = -100, HOTSEAT = -101, DRAWER_PREDICTION = -102, ALL_APPS = -104;
+
+    /**
+     * ActivityOptions.getLaunchCookie() and ActivityRecord.mLaunchCookie
+     * are not guaranteed to expose the raw IBinder on Android 17 QPR builds.
+     * Resolve the wrapped token without relying on a public-field-only lookup.
+     */
+    static IBinder unwrapLaunchCookie(Object value) {
+        if (value instanceof IBinder) return (IBinder) value;
+        if (value == null) return null;
+        Class<?> type = value.getClass();
+        for (String name : new String[] {"binder", "mBinder"}) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    Field field = current.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object candidate = field.get(value);
+                    if (candidate instanceof IBinder) return (IBinder) candidate;
+                } catch (NoSuchFieldException ignored) {
+                } catch (Throwable failure) {
+                    Log.w("PixelSuiteSplash", "Cannot read launch-cookie field " + name, failure);
+                }
+            }
+        }
+        for (String name : new String[] {"getBinder", "getToken"}) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    Method method = current.getDeclaredMethod(name);
+                    method.setAccessible(true);
+                    Object candidate = method.invoke(value);
+                    if (candidate instanceof IBinder) return (IBinder) candidate;
+                } catch (NoSuchMethodException ignored) {
+                } catch (Throwable failure) {
+                    Log.w("PixelSuiteSplash", "Cannot invoke launch-cookie accessor " + name, failure);
+                }
+            }
+        }
+        Log.w("PixelSuiteSplash", "Unsupported launch-cookie type: " + type.getName());
+        return null;
+    }
 
     static boolean fresh(long stamp, long now) { return stamp > 0 && now >= stamp && now - stamp < LIFETIME; }
     static boolean launcherApp(int container, int itemType) {
