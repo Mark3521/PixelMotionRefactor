@@ -25,7 +25,7 @@ public final class LaunchOrigin {
                     IBinder key=null;
                     if (SplashPolicy.LAUNCHER.equals(caller.get(activity)) && SplashPolicy.freshWindow(1,flags.getInt(result)) && from!=null && from.getComponent()!=null
                             && Intent.ACTION_MAIN.equals(from.getAction()) && from.hasCategory(Intent.CATEGORY_LAUNCHER)
-                            && SplashPolicy.fresh(from.getLongExtra(SplashPolicy.STAMP,0L),SystemClock.uptimeMillis())) key=(IBinder)cookie.get(activity);
+                            && SplashPolicy.fresh(from.getLongExtra(SplashPolicy.STAMP,0L),SystemClock.uptimeMillis())) key=SplashPolicy.unwrapLaunchCookie(cookie.get(activity));
                     if (key!=null || base.hasExtra(SplashPolicy.COOKIE)) {
                         Intent copy=new Intent(base); copy.removeExtra(SplashPolicy.COOKIE);
                         if (key!=null) {
