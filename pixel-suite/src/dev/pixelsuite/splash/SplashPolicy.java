@@ -37,6 +37,30 @@ final class SplashPolicy {
                 }
             }
         }
+        // Some platform builds change the wrapper's field name. If the named
+        // fields are absent, accept the unique IBinder-typed field.
+        IBinder discovered = null;
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (!IBinder.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object candidate = field.get(value);
+                    if (candidate instanceof IBinder) {
+                        if (discovered != null && discovered != candidate) {
+                            discovered = null;
+                            break;
+                        }
+                        discovered = (IBinder) candidate;
+                    }
+                } catch (Throwable failure) {
+                    Log.w("PixelSuiteSplash", "Cannot inspect launch-cookie token field " + field.getName(), failure);
+                }
+            }
+            if (discovered == null) continue;
+        }
+        if (discovered != null) return discovered;
+
         for (String name : new String[] {"getBinder", "getToken"}) {
             for (Class<?> current = type; current != null; current = current.getSuperclass()) {
                 try {
