@@ -74,7 +74,24 @@ final class SplashPolicy {
                 }
             }
         }
-        Log.w("PixelSuiteSplash", "Unsupported launch-cookie type: " + type.getName());
+        StringBuilder shape = new StringBuilder();
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (shape.length() > 0) shape.append(", ");
+                shape.append(field.getName()).append(':').append(field.getType().getName());
+            }
+            for (Method method : current.getDeclaredMethods()) {
+                String methodName = method.getName().toLowerCase(java.util.Locale.ROOT);
+                if (method.getParameterTypes().length == 0
+                        && (methodName.contains("binder") || methodName.contains("token")
+                        || methodName.contains("object"))) {
+                    if (shape.length() > 0) shape.append(", ");
+                    shape.append(method.getName()).append("()");
+                }
+            }
+        }
+        Log.w("PixelSuiteSplash", "Unsupported launch-cookie type: " + type.getName()
+                + "; members=" + shape);
         return null;
     }
 
