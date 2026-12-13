@@ -49,12 +49,21 @@ public final class HomeSplash {
             Method options = launcher.getDeclaredMethod("getActivityLaunchOptions",View.class,item);
             Field wrapped = options.getReturnType().getField("options");
             Method launch = launcher.getDeclaredMethod("startActivitySafely",View.class,Intent.class,item);
-            Method fetch = floating.getDeclaredMethod("fetchIcon",loader.loadClass(base+"Launcher"),View.class,item,boolean.class);
+            // Android 17 QPR2 Launcher no longer exposes fetchIcon(...). Icon loading
+            // is initiated through the static FloatingIconView.startIconLoad(...).
+            Method fetch = floating.getDeclaredMethod("startIconLoad",loader.loadClass(base+"Launcher"),View.class,item,RectF.class,Drawable.class);
+            Log.i("PixelSuiteSplash", "Resolved Launcher icon-load method: " + fetch.toGenericString());
             Method update = runner.getDeclaredMethod("onUpdate",float.class,boolean.class);
             XposedBridge.hookMethod(fetch,new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam call) {
-                    if (installed && Looper.myLooper()==Looper.getMainLooper() && Boolean.TRUE.equals(call.args[3]) && bubble.isInstance(call.args[1]) && call.getResult()!=null)
-                        fetched.put((View)call.args[1],new Ticket(call.getResult()));
+                @Override protected void afterHookedMethod(MethodHookParam call) throws Exception {
+                    Object result = call.getResult();
+                    View source = (View)call.args[1];
+                    Object info = call.args[2];
+                    if (installed && Looper.myLooper()==Looper.getMainLooper()
+                            && source!=null && bubble.isInstance(source) && info!=null && result!=null
+                            && owner.get(result)==info) {
+                        fetched.put(source,new Ticket(result));
+                    }
                 }
             });
             XposedBridge.hookMethod(launch,new XC_MethodHook() {
@@ -147,6 +156,9 @@ public final class HomeSplash {
                 }
             });
             HandlerThread thread=new HandlerThread("PixelSuite-icon"); thread.start(); worker=new Handler(thread.getLooper()); installed=true;
-        } catch (Exception failure) { Log.w("PixelSuiteSplash","Launcher animation not supported",failure); }
+        } catch (Throwable failure) {
+            Log.w("PixelSuiteSplash","Launcher splash hooks unavailable",failure);
+            XposedBridge.log(failure);
+        }
     }
 }
