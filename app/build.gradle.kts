@@ -11,8 +11,8 @@ android {
         applicationId = "dev.pixelmotion.a10.recents"
         minSdk = 37
         targetSdk = 37
-        versionCode = providers.gradleProperty("versionCode").orElse("1000").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.0-dev").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("1000006").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.6").get()
     }
 
     signingConfigs {
