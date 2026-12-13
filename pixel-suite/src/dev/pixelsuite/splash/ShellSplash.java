@@ -117,6 +117,7 @@ public final class ShellSplash {
     }
 
     public static void install(ClassLoader loader) {
+        Log.i("PixelSuiteSplash", "ShellSplash.install entered; loader=" + loader);
         try {
             Class<?> drawer=loader.loadClass("com.android.wm.shell.startingsurface.SplashscreenContentDrawer"), builder=loader.loadClass(drawer.getName()+"$SplashViewBuilder");
             Class<?> platform=loader.loadClass("android.window.SplashScreenView$Builder"), window=loader.loadClass("android.window.StartingWindowInfo");
@@ -173,7 +174,7 @@ public final class ShellSplash {
             for (java.lang.reflect.Constructor<?> constructor : drawer.getDeclaredConstructors()) XposedBridge.hookMethod(constructor,new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam call) throws Exception { if (!call.hasThrowable()) listen((Context)context.get(call.thisObject)); }
             });
-            Log.i("PixelSuiteSplash", "SystemUI splash hooks installed");
+            Log.i("PixelSuiteSplash", "SystemUI splash hooks installed; receiver registers after SplashscreenContentDrawer construction");
         } catch (Throwable failure) {
             Log.w("PixelSuiteSplash","System splash layout unavailable",failure);
             XposedBridge.log(failure);
