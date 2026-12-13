@@ -35,6 +35,7 @@ public final class HomeSplash {
     public static boolean nativeFrame(Object icon) { return installed && nativeIcon.get() == icon; }
 
     public static void install(ClassLoader loader) {
+        Log.i("PixelSuiteSplash", "HomeSplash.install entered; loader=" + loader);
         try {
             String base = "com.android.launcher3.";
             Class<?> launcher = loader.loadClass(base+"uioverrides.QuickstepLauncher"), item = loader.loadClass(base+"model.data.ItemInfo");
@@ -82,8 +83,12 @@ public final class HomeSplash {
                         return;
                     }
                     // Handle both legacy raw IBinder cookies and Android 17 wrapper objects.
+                    Log.i("PixelSuiteSplash", "Launcher raw launch-cookie type=" + launchCookie.getClass().getName());
                     IBinder key = SplashPolicy.unwrapLaunchCookie(launchCookie);
-                    if (key == null) return;
+                    if (key == null) {
+                        Log.w("PixelSuiteSplash", "Launcher launch-cookie could not be unwrapped");
+                        return;
+                    }
                     Log.i("PixelSuiteSplash", "Launcher cookie extracted: "
                             + launchCookie.getClass().getName());
                     Context context = source.getContext().getApplicationContext(); Rect box = new Rect(); bounds.invoke(source,box);
