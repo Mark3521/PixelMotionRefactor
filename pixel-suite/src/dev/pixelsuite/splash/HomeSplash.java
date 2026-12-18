@@ -35,6 +35,32 @@ public final class HomeSplash {
 
     public static boolean nativeFrame(Object icon) { return installed && nativeIcon.get() == icon; }
 
+    /** Resolve startIconLoad across Launcher releases that append optional flags. */
+    private static Method findStartIconLoad(Class<?> floating, Class<?> launcher, Class<?> item, Class<?> state) throws Exception {
+        Method match = null;
+        int bestCount = 0;
+        for (Method candidate : floating.getDeclaredMethods()) {
+            if (!"startIconLoad".equals(candidate.getName()) || candidate.getReturnType() != state
+                    || !java.lang.reflect.Modifier.isStatic(candidate.getModifiers())) continue;
+            Class<?>[] parameters = candidate.getParameterTypes();
+            if ((parameters.length != 5 && parameters.length != 6)
+                    || parameters[0] != launcher || parameters[1] != View.class || parameters[2] != item
+                    || parameters[3] != RectF.class || parameters[4] != Drawable.class
+                    || (parameters.length == 6 && parameters[5] != boolean.class)) continue;
+            if (parameters.length > bestCount) {
+                match = candidate;
+                bestCount = parameters.length;
+            } else if (parameters.length == bestCount) {
+                throw new NoSuchMethodException("Ambiguous FloatingIconView.startIconLoad overload: " + candidate);
+            }
+        }
+        if (match == null) {
+            throw new NoSuchMethodException("No compatible FloatingIconView.startIconLoad method in " + floating.getName());
+        }
+        match.setAccessible(true);
+        return match;
+    }
+
     public static void install(ClassLoader loader) {
         Log.i("PixelSuiteSplash", "HomeSplash.install entered; loader=" + loader);
         try {
@@ -52,7 +78,7 @@ public final class HomeSplash {
             Method launch = launcher.getDeclaredMethod("startActivitySafely",View.class,Intent.class,item);
             // Android 17 QPR2 Launcher no longer exposes fetchIcon(...). Icon loading
             // is initiated through the static FloatingIconView.startIconLoad(...).
-            Method fetch = floating.getDeclaredMethod("startIconLoad",loader.loadClass(base+"Launcher"),View.class,item,RectF.class,Drawable.class);
+            Method fetch = findStartIconLoad(floating,loader.loadClass(base+"Launcher"),item,state);
             Log.i("PixelSuiteSplash", "Resolved Launcher icon-load method: " + fetch.toGenericString());
             Method update = runner.getDeclaredMethod("onUpdate",float.class,boolean.class);
             XposedBridge.hookMethod(fetch,new XC_MethodHook() {
